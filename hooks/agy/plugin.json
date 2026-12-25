@@ -1,0 +1,4 @@
+{
+  "name": "diff-guard",
+  "description": "PostToolUse hook blocking debug leftovers (SLP003) and silent error-swallowing (SLP005)."
+}

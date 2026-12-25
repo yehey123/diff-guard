@@ -1,0 +1,4 @@
+- id: diff-guard-check
+  name: diff-guard check (block debug leftovers, test skips, silent excepts)
+  entry: diff-guard check
+  language: python

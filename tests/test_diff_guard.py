@@ -1,0 +1,209 @@
+"""Comprehensive pytest suite for diff-guard."""
+
+from __future__ import annotations
+
+import io
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+from diff_guard.cli import main
+
+
+def _git(repo: Path, *args: str) -> str:
+    proc = subprocess.run(
+        ["git", *args],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return proc.stdout
+
+
+def _init_repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init")
+    _git(repo, "config", "user.email", "test@example.com")
+    _git(repo, "config", "user.name", "Test User")
+    (repo / "app.py").write_text(
+        "def greet(name: str) -> str:\n    return f'hi {name}'\n", encoding="utf-8"
+    )
+    (repo / "caller.py").write_text(
+        "from app import greet\n\nprint(greet('world'))\n", encoding="utf-8"
+    )
+    (repo / "test_app.py").write_text(
+        "from app import greet\n\ndef test_greet():\n    assert greet('a') == 'hi a'\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "init")
+    return repo
+
+
+def test_slp003_debug_and_stray_print(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path)
+    (repo / "app.py").write_text(
+        "def greet(name: str) -> str:\n"
+        "    breakpoint()\n"
+        "    print(name)\n"
+        "    return f'hi {name}'\n",
+        encoding="utf-8",
+    )
+    rc = main(["check", "--root", str(repo), "--format", "json"])
+    assert rc == 1
+
+    # Allowed in cli.py
+    (repo / "app.py").write_text(
+        "def greet(name: str) -> str:\n    return f'hi {name}'\n", encoding="utf-8"
+    )
+    (repo / "cli.py").write_text("print('ok')\n", encoding="utf-8")
+    _git(repo, "add", "cli.py")
+    assert main(["check", "--root", str(repo)]) == 0
+
+
+def test_slp004_test_skip_and_removed_assertion(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path)
+    (repo / "test_app.py").write_text(
+        "import pytest\nfrom app import greet\n\n@pytest.mark.skip\ndef test_greet():\n    pass\n",
+        encoding="utf-8",
+    )
+    rc = main(["check", "--root", str(repo)])
+    assert rc == 1
+
+
+def test_slp005_silent_except_python_and_js(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path)
+    (repo / "app.py").write_text(
+        "def greet(name: str) -> str:\n"
+        "    try:\n"
+        "        return name\n"
+        "    except Exception:\n"
+        "        pass\n",
+        encoding="utf-8",
+    )
+    assert main(["check", "--root", str(repo)]) == 1
+
+    (repo / "app.py").write_text(
+        "def greet(name: str) -> str:\n    return f'hi {name}'\n", encoding="utf-8"
+    )
+    (repo / "web.ts").write_text("try { x(); } catch (e) {}\n", encoding="utf-8")
+    _git(repo, "add", "web.ts")
+    assert main(["check", "--root", str(repo)]) == 1
+
+
+def test_blast_manifest_and_fail_on_deleted_caller(tmp_path: Path, capsys) -> None:
+    repo = _init_repo(tmp_path)
+    (repo / "app.py").write_text("def other(x: int) -> int:\n    return x\n", encoding="utf-8")
+    (repo / "pyproject.toml").write_text("[project]\nname='x'\n", encoding="utf-8")
+    _git(repo, "add", "pyproject.toml")
+
+    rc = main(["blast", "--root", str(repo), "--format", "json", "--fail-on-deleted-caller"])
+    assert rc == 1
+    out = json.loads(capsys.readouterr().out)
+    kinds = {s["symbol"]: s["kind"] for s in out["symbols"]}
+    assert kinds["greet"] == "DELETED"
+    assert kinds["pyproject.toml"] == "CONFIG_CHANGED"
+    deleted = next(s for s in out["symbols"] if s["symbol"] == "greet")
+    assert "caller.py" in deleted["unedited_callers"]
+
+
+def test_verify_worktree_repro_and_cleanup(tmp_path: Path, capsys) -> None:
+    repo = _init_repo(tmp_path)
+    (repo / "app.py").write_text(
+        "def greet(name: str) -> str:\n    return f'hello {name}'\n", encoding="utf-8"
+    )
+    rc = main(
+        [
+            "verify",
+            "--root",
+            str(repo),
+            "--cmd",
+            'python3 -c \'import app; assert app.greet("x") == "hello x"\'',
+            "--require-repro",
+            "--format",
+            "json",
+        ]
+    )
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["reproduced"] is True
+    wt_list = _git(repo, "worktree", "list")
+    assert "diff-guard-wt-" not in wt_list
+
+
+def test_hook_claude_and_agy(tmp_path: Path, monkeypatch, capsys) -> None:
+    bad_file = tmp_path / "mod.py"
+    bad_file.write_text("def f():\n    breakpoint()\n", encoding="utf-8")
+
+    agy_payload = json.dumps({"toolCall": {"args": {"Path": str(bad_file)}}})
+    monkeypatch.setattr(sys, "stdin", io.StringIO(agy_payload))
+    assert main(["hook", "--target", "agy"]) == 0
+    agy_out = json.loads(capsys.readouterr().out)
+    assert "overwriteResult" in agy_out
+    assert "SLP003" in agy_out["overwriteResult"]
+
+    claude_payload = json.dumps({"tool_input": {"file_path": str(bad_file)}})
+    monkeypatch.setattr(sys, "stdin", io.StringIO(claude_payload))
+    assert main(["hook", "--target", "claude"]) == 2
+    assert "SLP003" in capsys.readouterr().err
+
+
+def test_slp003_cli_entrypoint_allows_print_but_flags_breakpoint(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path)
+    (repo / "run_tool.py").write_text(
+        'if __name__ == "__main__":\n    print("starting")\n',
+        encoding="utf-8",
+    )
+    _git(repo, "add", "run_tool.py")
+    assert main(["check", "--root", str(repo)]) == 0
+
+    (repo / "run_tool.py").write_text(
+        'if __name__ == "__main__":\n    print("starting")\n    breakpoint()\n',
+        encoding="utf-8",
+    )
+    assert main(["check", "--root", str(repo)]) == 1
+
+
+def test_slp004_skipif_allowed_but_unconditional_skip_flagged(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path)
+    (repo / "test_app.py").write_text(
+        "import sys\nimport pytest\nfrom app import greet\n\n"
+        "@pytest.mark.skipif(sys.platform == 'win32', reason='posix only')\n"
+        "def test_greet():\n    assert greet('a') == 'hi a'\n",
+        encoding="utf-8",
+    )
+    assert main(["check", "--root", str(repo)]) == 0
+
+    (repo / "test_app.py").write_text(
+        "import pytest\nfrom app import greet\n\n"
+        "@pytest.mark.skip(reason='broken')\n"
+        "def test_greet():\n    assert greet('a') == 'hi a'\n",
+        encoding="utf-8",
+    )
+    assert main(["check", "--root", str(repo)]) == 1
+
+
+def test_slp005_broad_vs_specific_typed_except(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path)
+    (repo / "app.py").write_text(
+        "def parse(s: str) -> list[str]:\n"
+        "    try:\n"
+        "        return [s]\n"
+        "    except SyntaxError:\n"
+        "        return []\n",
+        encoding="utf-8",
+    )
+    assert main(["check", "--root", str(repo)]) == 0
+
+    (repo / "app.py").write_text(
+        "def parse(s: str) -> list[str] | None:\n"
+        "    try:\n"
+        "        return [s]\n"
+        "    except Exception:\n"
+        "        return None\n",
+        encoding="utf-8",
+    )
+    assert main(["check", "--root", str(repo)]) == 1

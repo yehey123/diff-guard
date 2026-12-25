@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PYTHONPATH=/Users/yehey/projects/diff-guard/src python3 -m diff_guard hook --target claude",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}
