@@ -1,0 +1,60 @@
+name: Reusable Diff Guard Quality Gate
+
+on:
+  workflow_call:
+    inputs:
+      paths:
+        type: string
+        default: "."
+      mode:
+        type: string
+        default: "diff"
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  self-test:
+    if: github.repository == 'yehey123/diff-guard'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -e ".[dev]"
+      - name: Run tests
+        run: pytest -v
+      - name: Lint
+        run: ruff check src tests
+      - name: Typecheck
+        run: mypy src
+
+  diff-guard:
+    if: github.event_name == 'workflow_call'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install diff-guard
+        run: pip install "git+https://github.com/yehey123/diff-guard.git@main"
+      - name: Run diff-guard
+        run: |
+          set -euo pipefail
+          ARGS="check --format github"
+          if [ "${{ inputs.mode }}" = "diff" ] && [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch origin "${{ github.base_ref }}" --depth=1 || true
+            ARGS="$ARGS --diff origin/${{ github.base_ref }}"
+          fi
+          diff-guard $ARGS
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            diff-guard blast --fail-on-deleted-caller --diff "origin/${{ github.base_ref }}"
+          fi

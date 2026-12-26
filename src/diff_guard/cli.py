@@ -9,6 +9,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from diff_guard.bash_rules import check_bash_command
 from diff_guard.blast import analyze_blast
 from diff_guard.diff import collect_git_diff
 from diff_guard.models import Finding
@@ -102,6 +103,43 @@ def _run_verify(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_bash_check(args: argparse.Namespace) -> int:
+    findings = check_bash_command(
+        args.cmd,
+        cwd=args.cwd,
+        platform=args.platform,
+    )
+    out = _format_findings(findings, args.fmt)
+    if out:
+        print(out)
+    return 1 if findings else 0
+
+
+def _run_bash_hook(payload: dict[str, Any], target: str) -> int:
+    if target == "agy":
+        tool_args = payload.get("toolCall", {}).get("args", {})
+        cmd = str(tool_args.get("CommandLine", "")) if isinstance(tool_args, dict) else ""
+    else:
+        tool_input = payload.get("tool_input", {})
+        cmd = str(tool_input.get("command", "")) if isinstance(tool_input, dict) else ""
+
+    raw_cwd = payload.get("cwd")
+    cwd = Path(str(raw_cwd)) if raw_cwd else None
+    findings = check_bash_command(cmd, cwd=cwd) if cmd else []
+    if not findings:
+        if target == "agy":
+            print("{}")
+        return 0
+
+    lines = [f"<bash>:{f.line}:{f.col} [ERROR] {f.rule} {f.message}" for f in findings]
+    msg = "diff-guard bash violations:\n" + "\n".join(lines)
+    if target == "agy":
+        print(json.dumps({"overwriteResult": msg}))
+        return 0
+    print(msg, file=sys.stderr)
+    return 2
+
+
 def _run_hook(args: argparse.Namespace) -> int:
     raw = sys.stdin.read().strip()
     if not raw:
@@ -119,6 +157,9 @@ def _run_hook(args: argparse.Namespace) -> int:
     if target == "agy" and payload.get("error"):
         print("{}")
         return 0
+
+    if args.event == "bash":
+        return _run_bash_hook(payload, target)
 
     if target == "agy":
         tool_args = payload.get("toolCall", {}).get("args", {})
@@ -178,8 +219,15 @@ def main(argv: list[str] | None = None) -> int:
     vrf.add_argument("--require-repro", action="store_true")
     vrf.add_argument("--format", dest="fmt", choices=("text", "json"), default="text")
 
+    bc = sub.add_parser("bash-check", help="Check a shell command against SHG001-SHG006.")
+    bc.add_argument("--cmd", required=True)
+    bc.add_argument("--cwd", type=Path, default=None)
+    bc.add_argument("--platform", default=None)
+    bc.add_argument("--format", dest="fmt", choices=("text", "json"), default="text")
+
     hk = sub.add_parser("hook", help="Claude/agy PostToolUse hook.")
     hk.add_argument("--target", choices=("auto", "claude", "agy"), default="auto")
+    hk.add_argument("--event", choices=("file", "bash"), default="file")
 
     args = parser.parse_args(argv)
     if args.cmd_name == "check":
@@ -188,6 +236,8 @@ def main(argv: list[str] | None = None) -> int:
         return _run_blast(args)
     if args.cmd_name == "verify":
         return _run_verify(args)
+    if args.cmd_name == "bash-check":
+        return _run_bash_check(args)
     return _run_hook(args)
 
 

@@ -8,6 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from diff_guard.bash_rules import check_bash_command
 from diff_guard.cli import main
 
 
@@ -207,3 +208,73 @@ def test_slp005_broad_vs_specific_typed_except(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert main(["check", "--root", str(repo)]) == 1
+
+
+def test_shg001_brew_install(monkeypatch) -> None:
+    monkeypatch.delenv("HOMEBREW_NO_INSTALL_CLEANUP", raising=False)
+    monkeypatch.delenv("HOMEBREW_NO_AUTO_UPDATE", raising=False)
+    assert [f.rule for f in check_bash_command("brew install jq")] == ["SHG001"]
+    ok = "HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_AUTO_UPDATE=1 brew install jq"
+    assert check_bash_command(ok) == []
+
+
+def test_shg002_sed_darwin_vs_linux() -> None:
+    assert [f.rule for f in check_bash_command("sed -i 's/a/b/' f.txt", platform="darwin")] == [
+        "SHG002"
+    ]
+    assert check_bash_command("sed -i '' 's/a/b/' f.txt", platform="darwin") == []
+    assert check_bash_command("sed -i 's/a/b/' f.txt", platform="linux") == []
+
+
+def test_shg003_loop_redir_2_to_1() -> None:
+    bad = "for f in *.log; do cmd > out.txt 2>&1; done"
+    assert [f.rule for f in check_bash_command(bad)] == ["SHG003"]
+    assert check_bash_command("for f in *.log; do cmd > out.txt 2> err.txt; done") == []
+
+
+def test_shg004_git_commit_outside_home(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("PYENV_VERSION", raising=False)
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    assert [
+        f.rule for f in check_bash_command("git commit -m x", cwd=outside, home=fake_home)
+    ] == ["SHG004"]
+    assert check_bash_command("git commit -m x", cwd=fake_home, home=fake_home) == []
+    assert (
+        check_bash_command(
+            "PYENV_VERSION=3.11 git commit -m x", cwd=outside, home=fake_home
+        )
+        == []
+    )
+
+
+def test_shg006_python_script_importing_src(tmp_path: Path) -> None:
+    sub = tmp_path / "scripts"
+    sub.mkdir()
+    (sub / "run.py").write_text("from src.app import run\nrun()\n", encoding="utf-8")
+    (sub / "standalone.py").write_text("print('ok')\n", encoding="utf-8")
+    assert [
+        f.rule for f in check_bash_command("python3 scripts/run.py", cwd=tmp_path)
+    ] == ["SHG006"]
+    assert check_bash_command("python3 scripts/standalone.py", cwd=tmp_path) == []
+
+
+def test_hook_bash_claude_and_agy(monkeypatch, capsys) -> None:
+    monkeypatch.delenv("HOMEBREW_NO_INSTALL_CLEANUP", raising=False)
+    monkeypatch.delenv("HOMEBREW_NO_AUTO_UPDATE", raising=False)
+
+    agy_bad = json.dumps({"toolCall": {"args": {"CommandLine": "brew install jq"}}})
+    monkeypatch.setattr(sys, "stdin", io.StringIO(agy_bad))
+    assert main(["hook", "--target", "agy", "--event", "bash"]) == 0
+    agy_out = json.loads(capsys.readouterr().out)
+    assert "SHG001" in agy_out["overwriteResult"]
+
+    claude_bad = json.dumps({"tool_input": {"command": "brew install jq"}})
+    monkeypatch.setattr(sys, "stdin", io.StringIO(claude_bad))
+    assert main(["hook", "--target", "claude", "--event", "bash"]) == 2
+    assert "SHG001" in capsys.readouterr().err
+
+    assert main(["bash-check", "--cmd", "sed -i 's/a/b/' f", "--platform", "darwin"]) == 1
+    assert main(["bash-check", "--cmd", "echo ok"]) == 0
