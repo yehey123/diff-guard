@@ -18,6 +18,13 @@ _GIT_C_RE = re.compile(r"\bgit\b[^\n;|&]*?\s-C\s+([^\s;|&'\"]+)")
 _PY_SCRIPT_RE = re.compile(
     r"\bpython3?\s+(?:-[a-zA-Z]+\s+)*([^\s;|&'\"]+/[^\s;|&'\"]+\.py)\b"
 )
+_QUOTED_RE = re.compile(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"")
+_GIT_COMMIT_NO_VERIFY_RE = re.compile(
+    r"\bgit\b[^\n;|&]*\bcommit\b[^\n;|&]*(?:\s--no-verify(?:\s|$)|\s-[a-zA-Z]*n[a-zA-Z]*(?:\s|$))"
+)
+_GIT_PUSH_NO_VERIFY_RE = re.compile(
+    r"\bgit\b[^\n;|&]*\bpush\b[^\n;|&]*\s--no-verify(?:\s|$)"
+)
 
 
 def _has_env_var(cmd: str, name: str, value: str | None = None) -> bool:
@@ -121,5 +128,18 @@ def check_bash_command(
                         ),
                     )
                 )
+
+    unquoted = _QUOTED_RE.sub(" ", cmd)
+    if _GIT_COMMIT_NO_VERIFY_RE.search(unquoted) or _GIT_PUSH_NO_VERIFY_RE.search(unquoted):
+        findings.append(
+            Finding(
+                file_path="<bash>",
+                line=1,
+                col=1,
+                rule="SHG007",
+                severity="error",
+                message="Do not bypass git hooks with --no-verify / -n.",
+            )
+        )
 
     return findings

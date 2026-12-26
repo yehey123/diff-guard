@@ -12,6 +12,7 @@ _ALWAYS_DEBUG_RE = re.compile(
     r"(breakpoint\s*\(|pdb\.set_trace\s*\(|ipdb\.set_trace\s*\(|\bdebugger\b|dbg!\s*\()"
 )
 _PRINT_RE = re.compile(r"(\bprint\s*\(|\bconsole\.log\s*\(|\bfmt\.Println\s*\()")
+_QUOTED_RE = re.compile(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"")
 _PRINT_ALLOWLIST = ("cli.py", "__main__.py", "cmd/", "scripts/", "tests/", "test_", "_test.")
 
 _TEST_FILE_RE = re.compile(
@@ -61,7 +62,8 @@ def _check_slp003_line(
 ) -> Finding | None:
     if _is_comment_line(text):
         return None
-    m_dbg = _ALWAYS_DEBUG_RE.search(text)
+    clean = _QUOTED_RE.sub(" ", text)
+    m_dbg = _ALWAYS_DEBUG_RE.search(clean)
     if m_dbg:
         return Finding(
             file_path=file_path,
@@ -73,7 +75,7 @@ def _check_slp003_line(
         )
     print_allowed = allow_print if allow_print is not None else _is_print_allowed(file_path)
     if not print_allowed:
-        m_prt = _PRINT_RE.search(text)
+        m_prt = _PRINT_RE.search(clean)
         if m_prt:
             return Finding(
                 file_path=file_path,
@@ -84,6 +86,72 @@ def _check_slp003_line(
                 message=f"Stray print/log '{m_prt.group(1).strip()}' added outside CLI/tests.",
             )
     return None
+
+
+def _check_python_slp003(
+    file_path: str,
+    source: str,
+    target_lines: set[int] | None,
+    *,
+    allow_print: bool,
+) -> list[Finding]:
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        findings: list[Finding] = []
+        for idx, line in enumerate(source.splitlines(), start=1):
+            if target_lines is None or idx in target_lines:
+                f3 = _check_slp003_line(file_path, idx, line, allow_print=allow_print)
+                if f3 is not None:
+                    findings.append(f3)
+        return findings
+
+    findings = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if target_lines is not None and node.lineno not in target_lines:
+            continue
+        func = node.func
+        if isinstance(func, ast.Name) and func.id == "breakpoint":
+            findings.append(
+                Finding(
+                    file_path=file_path,
+                    line=node.lineno,
+                    col=node.col_offset + 1,
+                    rule="SLP003",
+                    severity="error",
+                    message="Debug leftover 'breakpoint()' added in diff.",
+                )
+            )
+        elif (
+            isinstance(func, ast.Attribute)
+            and func.attr == "set_trace"
+            and isinstance(func.value, ast.Name)
+            and func.value.id in ("pdb", "ipdb")
+        ):
+            findings.append(
+                Finding(
+                    file_path=file_path,
+                    line=node.lineno,
+                    col=node.col_offset + 1,
+                    rule="SLP003",
+                    severity="error",
+                    message=f"Debug leftover '{func.value.id}.set_trace()' added in diff.",
+                )
+            )
+        elif not allow_print and isinstance(func, ast.Name) and func.id == "print":
+            findings.append(
+                Finding(
+                    file_path=file_path,
+                    line=node.lineno,
+                    col=node.col_offset + 1,
+                    rule="SLP003",
+                    severity="error",
+                    message="Stray print/log 'print(' added outside CLI/tests.",
+                )
+            )
+    return findings
 
 
 def _is_silent_return_value(node: ast.expr | None) -> bool:
@@ -175,11 +243,13 @@ def check_hunks(root: Path, hunks: list[Hunk]) -> list[Finding]:
             py_cli_cache[fp] = allow_print
 
         added_set = added_lines_by_file.setdefault(fp, set())
+        is_py = Path(fp).suffix == ".py"
         for line_no, text in hunk.added_lines:
             added_set.add(line_no)
-            f3 = _check_slp003_line(fp, line_no, text, allow_print=py_cli_cache[fp])
-            if f3 is not None:
-                findings.append(f3)
+            if not is_py:
+                f3 = _check_slp003_line(fp, line_no, text, allow_print=py_cli_cache[fp])
+                if f3 is not None:
+                    findings.append(f3)
 
             if Path(fp).suffix in _JS_GO_EXTS and _JS_GO_SILENT_CATCH_RE.search(text):
                 findings.append(
@@ -230,6 +300,8 @@ def check_hunks(root: Path, hunks: list[Hunk]) -> list[Finding]:
         if not full_path.is_file():
             continue
         source = full_path.read_text(encoding="utf-8", errors="replace")
+        allow_print = py_cli_cache.get(fp, _is_print_allowed(fp))
+        findings.extend(_check_python_slp003(fp, source, target_lines, allow_print=allow_print))
         findings.extend(_check_python_slp005(fp, source, target_lines))
 
     return findings
@@ -250,6 +322,11 @@ def check_file(path: Path, root: Path | None = None) -> list[Finding]:
     findings: list[Finding] = []
     ext = path.suffix
     allow_print = _is_print_allowed(rel) or (ext == ".py" and _is_python_cli_entrypoint(source))
+    if ext == ".py":
+        findings.extend(_check_python_slp003(rel, source, None, allow_print=allow_print))
+        findings.extend(_check_python_slp005(rel, source, None))
+        return findings
+
     for idx, line in enumerate(source.splitlines(), start=1):
         f3 = _check_slp003_line(rel, idx, line, allow_print=allow_print)
         if f3 is not None:
@@ -265,6 +342,4 @@ def check_file(path: Path, root: Path | None = None) -> list[Finding]:
                     message="Silent catch block swallows error.",
                 )
             )
-    if ext == ".py":
-        findings.extend(_check_python_slp005(rel, source, None))
     return findings

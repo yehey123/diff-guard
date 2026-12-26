@@ -40,7 +40,7 @@ def _init_repo(tmp_path: Path) -> Path:
         encoding="utf-8",
     )
     _git(repo, "add", ".")
-    _git(repo, "commit", "-m", "init")
+    _git(repo, "-c", "core.hooksPath=/dev/null", "commit", "-m", "init")
     return repo
 
 
@@ -278,3 +278,47 @@ def test_hook_bash_claude_and_agy(monkeypatch, capsys) -> None:
 
     assert main(["bash-check", "--cmd", "sed -i 's/a/b/' f", "--platform", "darwin"]) == 1
     assert main(["bash-check", "--cmd", "echo ok"]) == 0
+
+
+def test_check_staged_ignores_unstaged(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path)
+    (repo / "app.py").write_text(
+        "def greet(name: str) -> str:\n    return f'hi {name}'\n",
+        encoding="utf-8",
+    )
+    (repo / "caller.py").write_text(
+        "from app import greet\n\nbreakpoint()\nprint(greet('world'))\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "app.py")
+    assert main(["check", "--root", str(repo), "--staged"]) == 0
+
+    (repo / "app.py").write_text(
+        "def greet(name: str) -> str:\n    breakpoint()\n    return f'hi {name}'\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "app.py")
+    assert main(["check", "--root", str(repo), "--staged"]) == 1
+
+
+def test_shg007_no_verify_bypass() -> None:
+    assert [f.rule for f in check_bash_command('git commit --no-verify -m "x"')] == ["SHG007"]
+    assert [f.rule for f in check_bash_command('git commit -n -m "x"')] == ["SHG007"]
+    assert [f.rule for f in check_bash_command("git push --no-verify")] == ["SHG007"]
+    assert check_bash_command('git commit -m "avoid --no-verify"') == []
+    assert check_bash_command('git commit -m "new feature"') == []
+
+
+def test_slp003_ignores_string_literals_in_python(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path)
+    (repo / "app.py").write_text(
+        'def msg() -> str:\n    return "do not leave breakpoint()"\n',
+        encoding="utf-8",
+    )
+    assert main(["check", "--root", str(repo)]) == 0
+
+    (repo / "app.py").write_text(
+        "def msg() -> str:\n    breakpoint()\n    return 'x'\n",
+        encoding="utf-8",
+    )
+    assert main(["check", "--root", str(repo)]) == 1

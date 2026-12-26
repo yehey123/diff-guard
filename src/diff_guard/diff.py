@@ -81,18 +81,24 @@ def parse_unified_diff(diff_text: str) -> list[Hunk]:
     return hunks
 
 
-def collect_git_diff(root: Path, base_ref: str | None = None) -> list[Hunk]:
-    """Run `git diff --unified=0` against *base_ref* (or HEAD) and parse hunks."""
-    ref = base_ref if base_ref is not None else "HEAD"
+def collect_git_diff(
+    root: Path, base_ref: str | None = None, staged: bool = False
+) -> list[Hunk]:
+    """Run `git diff --unified=0` against *base_ref* (or HEAD), or staged index."""
+    if staged:
+        args = ["git", "diff", "--cached", "--unified=0", "--no-color"]
+    else:
+        ref = base_ref if base_ref is not None else "HEAD"
+        args = ["git", "diff", "--unified=0", "--no-color", ref]
     proc = subprocess.run(
-        ["git", "diff", "--unified=0", "--no-color", ref],
+        args,
         cwd=root,
         capture_output=True,
         text=True,
         check=False,
     )
     if proc.returncode != 0:
-        raise RuntimeError(proc.stderr.strip() or f"git diff failed for {ref}")
+        raise RuntimeError(proc.stderr.strip() or "git diff failed")
     return parse_unified_diff(proc.stdout)
 
 

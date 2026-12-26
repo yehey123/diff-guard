@@ -41,7 +41,7 @@ def _format_findings(findings: list[Finding], fmt: str) -> str:
 def _run_check(args: argparse.Namespace) -> int:
     root = args.root.resolve()
     try:
-        hunks = collect_git_diff(root, args.diff_ref)
+        hunks = collect_git_diff(root, args.diff_ref, staged=args.staged)
     except RuntimeError as exc:
         print(f"diff-guard git diff error: {exc}", file=sys.stderr)
         return 2
@@ -204,6 +204,7 @@ def main(argv: list[str] | None = None) -> int:
     chk.add_argument("paths", nargs="*")
     chk.add_argument("--root", type=Path, default=Path.cwd())
     chk.add_argument("--diff", dest="diff_ref", default=None)
+    chk.add_argument("--staged", action="store_true")
     chk.add_argument("--format", dest="fmt", choices=("text", "json", "github"), default="text")
 
     blst = sub.add_parser("blast", help="Analyze blast radius of current diff.")
