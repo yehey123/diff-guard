@@ -7,6 +7,7 @@ import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from diff_guard.diff import git_show_file
 from diff_guard.models import BlastManifest, SymbolChange
@@ -200,6 +201,13 @@ def _diff_file_symbols(
     after_syms = _extract_symbols(rel, after_src)
     out: list[SymbolChange] = []
     for sym_name, b_info in before_syms.items():
+        kind: Literal[
+            "DELETED",
+            "SIGNATURE_CHANGED",
+            "SCHEMA_CHANGED",
+            "CONFIG_CHANGED",
+            "BODY_ONLY",
+        ]
         if sym_name not in after_syms:
             kind = "DELETED"
         elif b_info.is_schema and after_syms[sym_name].signature != b_info.signature:

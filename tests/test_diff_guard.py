@@ -96,7 +96,9 @@ def test_slp005_silent_except_python_and_js(tmp_path: Path) -> None:
     assert main(["check", "--root", str(repo)]) == 1
 
 
-def test_blast_manifest_and_fail_on_deleted_caller(tmp_path: Path, capsys) -> None:
+def test_blast_manifest_and_fail_on_deleted_caller(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     repo = _init_repo(tmp_path)
     (repo / "app.py").write_text("def other(x: int) -> int:\n    return x\n", encoding="utf-8")
     (repo / "pyproject.toml").write_text("[project]\nname='x'\n", encoding="utf-8")
@@ -112,7 +114,9 @@ def test_blast_manifest_and_fail_on_deleted_caller(tmp_path: Path, capsys) -> No
     assert "caller.py" in deleted["unedited_callers"]
 
 
-def test_verify_worktree_repro_and_cleanup(tmp_path: Path, capsys) -> None:
+def test_verify_worktree_repro_and_cleanup(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     repo = _init_repo(tmp_path)
     (repo / "app.py").write_text(
         "def greet(name: str) -> str:\n    return f'hello {name}'\n", encoding="utf-8"
@@ -136,7 +140,9 @@ def test_verify_worktree_repro_and_cleanup(tmp_path: Path, capsys) -> None:
     assert "diff-guard-wt-" not in wt_list
 
 
-def test_hook_claude_and_agy(tmp_path: Path, monkeypatch, capsys) -> None:
+def test_hook_claude_and_agy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     bad_file = tmp_path / "mod.py"
     bad_file.write_text("def f():\n    breakpoint()\n", encoding="utf-8")
 
@@ -211,7 +217,7 @@ def test_slp005_broad_vs_specific_typed_except(tmp_path: Path) -> None:
     assert main(["check", "--root", str(repo)]) == 1
 
 
-def test_shg001_brew_install(monkeypatch) -> None:
+def test_shg001_brew_install(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("HOMEBREW_NO_INSTALL_CLEANUP", raising=False)
     monkeypatch.delenv("HOMEBREW_NO_AUTO_UPDATE", raising=False)
     assert [f.rule for f in check_bash_command("brew install jq")] == ["SHG001"]
@@ -233,7 +239,7 @@ def test_shg003_loop_redir_2_to_1() -> None:
     assert check_bash_command("for f in *.log; do cmd > out.txt 2> err.txt; done") == []
 
 
-def test_shg004_git_commit_outside_home(tmp_path: Path, monkeypatch) -> None:
+def test_shg004_git_commit_outside_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("PYENV_VERSION", raising=False)
     fake_home = tmp_path / "home"
     fake_home.mkdir()
@@ -259,7 +265,9 @@ def test_shg006_python_script_importing_src(tmp_path: Path) -> None:
     assert check_bash_command("python3 scripts/standalone.py", cwd=tmp_path) == []
 
 
-def test_hook_bash_claude_and_agy(monkeypatch, capsys) -> None:
+def test_hook_bash_claude_and_agy(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     monkeypatch.delenv("HOMEBREW_NO_INSTALL_CLEANUP", raising=False)
     monkeypatch.delenv("HOMEBREW_NO_AUTO_UPDATE", raising=False)
 

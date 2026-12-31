@@ -194,7 +194,7 @@ def _run_hook(args: argparse.Namespace) -> int:
     findings = (
         check_file(file_path.resolve()) if file_path is not None and file_path.is_file() else []
     )
-    if not findings:
+    if not findings or file_path is None:
         if target == "agy":
             print("{}")
         return 0
