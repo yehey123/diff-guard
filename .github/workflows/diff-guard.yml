@@ -35,7 +35,7 @@ jobs:
         run: mypy src
 
   diff-guard:
-    if: github.event_name == 'workflow_call'
+    if: github.repository != 'yehey123/diff-guard'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
@@ -49,12 +49,12 @@ jobs:
       - name: Run diff-guard
         run: |
           set -euo pipefail
-          ARGS="check --format github"
+          ARGS=(check --format github)
           if [ "${{ inputs.mode }}" = "diff" ] && [ "${{ github.event_name }}" = "pull_request" ]; then
             git fetch origin "${{ github.base_ref }}" --depth=1 || true
-            ARGS="$ARGS --diff origin/${{ github.base_ref }}"
+            ARGS+=(--diff "origin/${{ github.base_ref }}")
           fi
-          diff-guard "$ARGS"
+          diff-guard "${ARGS[@]}"
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             diff-guard blast --fail-on-deleted-caller --diff "origin/${{ github.base_ref }}"
           fi
