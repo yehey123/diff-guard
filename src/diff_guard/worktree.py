@@ -11,6 +11,19 @@ from pathlib import Path
 from diff_guard.models import VerifyResult
 
 
+def _make_verify_result(
+    cmd: str, proc: subprocess.CompletedProcess[str], start: float, *, reproduced: bool
+) -> VerifyResult:
+    return VerifyResult(
+        cmd=cmd,
+        exit_code=proc.returncode,
+        reproduced=reproduced,
+        duration_ms=int((time.monotonic() - start) * 1000),
+        stdout=proc.stdout,
+        stderr=proc.stderr,
+    )
+
+
 def verify_in_worktree(root: Path, cmd: str, timeout: int = 60) -> VerifyResult:
     """Apply current working-tree diff to a detached worktree and run *cmd*."""
     wt_dir = Path(tempfile.mkdtemp(prefix="diff-guard-wt-"))
@@ -24,22 +37,10 @@ def verify_in_worktree(root: Path, cmd: str, timeout: int = 60) -> VerifyResult:
             check=False,
         )
         if add_proc.returncode != 0:
-            duration_ms = int((time.monotonic() - start) * 1000)
-            return VerifyResult(
-                cmd=cmd,
-                exit_code=add_proc.returncode,
-                reproduced=False,
-                duration_ms=duration_ms,
-                stdout=add_proc.stdout,
-                stderr=add_proc.stderr,
-            )
+            return _make_verify_result(cmd, add_proc, start, reproduced=False)
 
         diff_proc = subprocess.run(
-            ["git", "diff", "HEAD"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
+            ["git", "diff", "HEAD"], cwd=root, capture_output=True, text=True, check=False
         )
         if diff_proc.stdout:
             apply_proc = subprocess.run(
@@ -51,15 +52,7 @@ def verify_in_worktree(root: Path, cmd: str, timeout: int = 60) -> VerifyResult:
                 check=False,
             )
             if apply_proc.returncode != 0:
-                duration_ms = int((time.monotonic() - start) * 1000)
-                return VerifyResult(
-                    cmd=cmd,
-                    exit_code=apply_proc.returncode,
-                    reproduced=False,
-                    duration_ms=duration_ms,
-                    stdout=apply_proc.stdout,
-                    stderr=apply_proc.stderr,
-                )
+                return _make_verify_result(cmd, apply_proc, start, reproduced=False)
 
         run_proc = subprocess.run(
             cmd,
@@ -70,15 +63,7 @@ def verify_in_worktree(root: Path, cmd: str, timeout: int = 60) -> VerifyResult:
             text=True,
             check=False,
         )
-        duration_ms = int((time.monotonic() - start) * 1000)
-        return VerifyResult(
-            cmd=cmd,
-            exit_code=run_proc.returncode,
-            reproduced=run_proc.returncode == 0,
-            duration_ms=duration_ms,
-            stdout=run_proc.stdout,
-            stderr=run_proc.stderr,
-        )
+        return _make_verify_result(cmd, run_proc, start, reproduced=run_proc.returncode == 0)
     finally:
         subprocess.run(
             ["git", "worktree", "remove", "--force", str(wt_dir)],

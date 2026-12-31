@@ -85,6 +85,23 @@ def _is_pydantic_model(cls: ast.ClassDef) -> bool:
     return False
 
 
+def _py_fn_sig(node: ast.FunctionDef | ast.AsyncFunctionDef) -> _SigInfo:
+    ret = f"->{ast.unparse(node.returns)}" if node.returns else ""
+    sig = f"{_py_format_args(node.args)}{ret}"
+    body = ast.dump(ast.Module(body=node.body, type_ignores=[]))
+    return _SigInfo(signature=sig, body_hash=body)
+
+
+def _pydantic_schema_sig(node: ast.ClassDef) -> _SigInfo:
+    fields = [
+        f"{stmt.target.id}:{ast.unparse(stmt.annotation)}"
+        for stmt in node.body
+        if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name)
+    ]
+    sig = f"schema({', '.join(sorted(fields))})"
+    return _SigInfo(signature=sig, body_hash=sig, is_schema=True)
+
+
 def _extract_python_symbols(source: str) -> dict[str, _SigInfo]:
     try:
         tree = ast.parse(source)
@@ -94,25 +111,13 @@ def _extract_python_symbols(source: str) -> dict[str, _SigInfo]:
     symbols: dict[str, _SigInfo] = {}
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            ret = f"->{ast.unparse(node.returns)}" if node.returns else ""
-            sig = f"{_py_format_args(node.args)}{ret}"
-            body = ast.dump(ast.Module(body=node.body, type_ignores=[]))
-            symbols[node.name] = _SigInfo(signature=sig, body_hash=body)
+            symbols[node.name] = _py_fn_sig(node)
         elif isinstance(node, ast.ClassDef):
             if _is_pydantic_model(node):
-                fields = [
-                    f"{stmt.target.id}:{ast.unparse(stmt.annotation)}"
-                    for stmt in node.body
-                    if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name)
-                ]
-                sig = f"schema({', '.join(sorted(fields))})"
-                symbols[node.name] = _SigInfo(signature=sig, body_hash=sig, is_schema=True)
+                symbols[node.name] = _pydantic_schema_sig(node)
             for stmt in node.body:
                 if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    ret = f"->{ast.unparse(stmt.returns)}" if stmt.returns else ""
-                    sig = f"{_py_format_args(stmt.args)}{ret}"
-                    body = ast.dump(ast.Module(body=stmt.body, type_ignores=[]))
-                    symbols[f"{node.name}.{stmt.name}"] = _SigInfo(signature=sig, body_hash=body)
+                    symbols[f"{node.name}.{stmt.name}"] = _py_fn_sig(stmt)
     return symbols
 
 
@@ -183,6 +188,35 @@ def _changed_files_from_git(root: Path, base_ref: str) -> list[str]:
     return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
 
 
+def _diff_file_symbols(
+    root: Path, base_ref: str, rel: str, changed_set: set[str], repo_files: list[Path]
+) -> list[SymbolChange]:
+    before_src = git_show_file(root, base_ref, rel)
+    after_path = root / rel
+    after_src = (
+        after_path.read_text(encoding="utf-8", errors="replace") if after_path.is_file() else None
+    )
+    before_syms = _extract_symbols(rel, before_src)
+    after_syms = _extract_symbols(rel, after_src)
+    out: list[SymbolChange] = []
+    for sym_name, b_info in before_syms.items():
+        if sym_name not in after_syms:
+            kind = "DELETED"
+        elif b_info.is_schema and after_syms[sym_name].signature != b_info.signature:
+            kind = "SCHEMA_CHANGED"
+        elif after_syms[sym_name].signature != b_info.signature:
+            kind = "SIGNATURE_CHANGED"
+        elif after_syms[sym_name].body_hash != b_info.body_hash:
+            kind = "BODY_ONLY"
+        else:
+            continue
+        callers = _find_unedited_callers(root, rel, sym_name, changed_set, repo_files)
+        out.append(
+            SymbolChange(file_path=rel, symbol=sym_name, kind=kind, unedited_callers=callers)
+        )
+    return out
+
+
 def analyze_blast(root: Path, base_ref: str = "HEAD") -> BlastManifest:
     """Build a deterministic BlastManifest comparing working tree against *base_ref*."""
     changed_files = _changed_files_from_git(root, base_ref)
@@ -203,69 +237,14 @@ def analyze_blast(root: Path, base_ref: str = "HEAD") -> BlastManifest:
                     file_path=rel, symbol=Path(rel).name, kind="SCHEMA_CHANGED", unedited_callers=[]
                 )
             )
-            continue
-        if _is_config_file(rel):
+        elif _is_config_file(rel):
             symbols.append(
                 SymbolChange(
                     file_path=rel, symbol=Path(rel).name, kind="CONFIG_CHANGED", unedited_callers=[]
                 )
             )
-            continue
-
-        before_src = git_show_file(root, base_ref, rel)
-        after_path = root / rel
-        after_src = (
-            after_path.read_text(encoding="utf-8", errors="replace")
-            if after_path.is_file()
-            else None
-        )
-
-        before_syms = _extract_symbols(rel, before_src)
-        after_syms = _extract_symbols(rel, after_src)
-
-        for sym_name, b_info in before_syms.items():
-            if sym_name not in after_syms:
-                callers = _find_unedited_callers(root, rel, sym_name, changed_set, repo_files)
-                symbols.append(
-                    SymbolChange(
-                        file_path=rel,
-                        symbol=sym_name,
-                        kind="DELETED",
-                        unedited_callers=callers,
-                    )
-                )
-            else:
-                a_info = after_syms[sym_name]
-                if b_info.is_schema and a_info.signature != b_info.signature:
-                    callers = _find_unedited_callers(root, rel, sym_name, changed_set, repo_files)
-                    symbols.append(
-                        SymbolChange(
-                            file_path=rel,
-                            symbol=sym_name,
-                            kind="SCHEMA_CHANGED",
-                            unedited_callers=callers,
-                        )
-                    )
-                elif a_info.signature != b_info.signature:
-                    callers = _find_unedited_callers(root, rel, sym_name, changed_set, repo_files)
-                    symbols.append(
-                        SymbolChange(
-                            file_path=rel,
-                            symbol=sym_name,
-                            kind="SIGNATURE_CHANGED",
-                            unedited_callers=callers,
-                        )
-                    )
-                elif a_info.body_hash != b_info.body_hash:
-                    callers = _find_unedited_callers(root, rel, sym_name, changed_set, repo_files)
-                    symbols.append(
-                        SymbolChange(
-                            file_path=rel,
-                            symbol=sym_name,
-                            kind="BODY_ONLY",
-                            unedited_callers=callers,
-                        )
-                    )
+        else:
+            symbols.extend(_diff_file_symbols(root, base_ref, rel, changed_set, repo_files))
 
     return BlastManifest(
         base_ref=base_ref,

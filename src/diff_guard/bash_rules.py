@@ -31,19 +31,8 @@ def _has_env_var(cmd: str, name: str, value: str | None = None) -> bool:
     return f"{name}=" in cmd or name in os.environ
 
 
-def check_bash_command(
-    cmd: str,
-    cwd: Path | None = None,
-    platform: str | None = None,
-    home: Path | None = None,
-) -> list[Finding]:
-    """Check a shell command against SHG001-SHG004 and SHG006."""
-    eff_cwd = (cwd if cwd is not None else Path.cwd()).resolve()
-    eff_platform = platform if platform is not None else sys.platform
-    eff_home = (home if home is not None else Path.home()).resolve()
-
+def _check_brew_and_sed(cmd: str, eff_platform: str) -> list[Finding]:
     findings: list[Finding] = []
-
     if _BREW_INSTALL_RE.search(cmd) and not (
         _has_env_var(cmd, "HOMEBREW_NO_INSTALL_CLEANUP", "1")
         and _has_env_var(cmd, "HOMEBREW_NO_AUTO_UPDATE", "1")
@@ -61,7 +50,6 @@ def check_bash_command(
                 ),
             )
         )
-
     if eff_platform == "darwin" and _SED_DARWIN_RE.search(cmd):
         findings.append(
             Finding(
@@ -73,22 +61,11 @@ def check_bash_command(
                 message="BSD sed on macOS requires -i '' (or use python/Edit tool instead).",
             )
         )
+    return findings
 
-    if _LOOP_RE.search(cmd) and _REDIR_2_TO_1_RE.search(cmd):
-        findings.append(
-            Finding(
-                file_path="<bash>",
-                line=1,
-                col=1,
-                rule="SHG003",
-                severity="error",
-                message=(
-                    "Do not redirect 2>&1 into a data file inside a shell loop; "
-                    "keep stderr separate and check exit codes."
-                ),
-            )
-        )
 
+def _check_git_and_scripts(cmd: str, eff_cwd: Path, eff_home: Path) -> list[Finding]:
+    findings: list[Finding] = []
     if _GIT_COMMIT_RE.search(cmd):
         m_c = _GIT_C_RE.search(cmd)
         target = (eff_cwd / m_c.group(1)).resolve() if m_c else eff_cwd
@@ -105,7 +82,6 @@ def check_bash_command(
                     ),
                 )
             )
-
     for m_py in _PY_SCRIPT_RE.finditer(cmd):
         script_path = (eff_cwd / m_py.group(1)).resolve()
         if script_path.is_file():
@@ -124,7 +100,36 @@ def check_bash_command(
                         ),
                     )
                 )
+    return findings
 
+
+def check_bash_command(
+    cmd: str,
+    cwd: Path | None = None,
+    platform: str | None = None,
+    home: Path | None = None,
+) -> list[Finding]:
+    """Check a shell command against SHG001-SHG004 and SHG006."""
+    eff_cwd = (cwd if cwd is not None else Path.cwd()).resolve()
+    eff_platform = platform if platform is not None else sys.platform
+    eff_home = (home if home is not None else Path.home()).resolve()
+
+    findings = _check_brew_and_sed(cmd, eff_platform)
+    if _LOOP_RE.search(cmd) and _REDIR_2_TO_1_RE.search(cmd):
+        findings.append(
+            Finding(
+                file_path="<bash>",
+                line=1,
+                col=1,
+                rule="SHG003",
+                severity="error",
+                message=(
+                    "Do not redirect 2>&1 into a data file inside a shell loop; "
+                    "keep stderr separate and check exit codes."
+                ),
+            )
+        )
+    findings.extend(_check_git_and_scripts(cmd, eff_cwd, eff_home))
     unquoted = _QUOTED_RE.sub(" ", cmd)
     if _GIT_COMMIT_NO_VERIFY_RE.search(unquoted) or _GIT_PUSH_NO_VERIFY_RE.search(unquoted):
         findings.append(
@@ -137,5 +142,4 @@ def check_bash_command(
                 message="Do not bypass git hooks with --no-verify / -n.",
             )
         )
-
     return findings
