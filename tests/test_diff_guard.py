@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from diff_guard.bash_rules import check_bash_command
 from diff_guard.cli import main
 
@@ -318,3 +320,81 @@ def test_slp003_ignores_string_literals_in_python(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert main(["check", "--root", str(repo)]) == 1
+
+
+def _breakpoint_app(repo: Path) -> None:
+    (repo / "app.py").write_text(
+        "def greet(name: str) -> str:\n    breakpoint()\n    return f'hi {name}'\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "app.py")
+
+
+def test_path_arg_absolute_inside_root_matches(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path)
+    _breakpoint_app(repo)
+    assert main(["check", str(repo / "app.py"), "--root", str(repo)]) == 1
+
+
+def test_path_arg_absolute_through_symlinked_folder_matches(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path)
+    _breakpoint_app(repo)
+    link = tmp_path / "linked"
+    link.symlink_to(repo, target_is_directory=True)
+    assert main(["check", str(link / "app.py"), "--root", str(repo)]) == 1
+
+
+def test_path_arg_relative_is_root_relative(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _init_repo(tmp_path)
+    _breakpoint_app(repo)
+    (repo / ".github").mkdir()
+    (repo / ".github" / "x.py").write_text("def f() -> None:\n    breakpoint()\n", encoding="utf-8")
+    _git(repo, "add", ".github/x.py")
+    assert main(["check", "--root", str(repo), "app.py"]) == 1
+    assert main(["check", "--root", str(repo), "./app.py"]) == 1
+    assert main(["check", "--root", str(repo), ".github/x.py"]) == 1
+    monkeypatch.chdir(repo / ".github")
+    assert main(["check", "--root", str(repo), ".github/x.py"]) == 1
+
+
+def test_path_arg_tracked_symlink_and_deleted_file_match_by_repo_path(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _init_repo(tmp_path)
+    (repo / "gone.py").write_text("x = 1\n", encoding="utf-8")
+    _git(repo, "add", "gone.py")
+    _git(repo, "commit", "-m", "add gone")
+    _git(repo, "rm", "-q", "gone.py")
+    assert main(["check", "--root", str(repo), "gone.py"]) == 0
+    assert capsys.readouterr().err == ""
+
+    _breakpoint_app(repo)
+    (repo / "alias.py").symlink_to("app.py")
+    _git(repo, "add", "alias.py")
+    assert main(["check", "--root", str(repo), "alias.py"]) == 0
+    assert main(["check", "--root", str(repo), "app.py"]) == 1
+
+
+def test_path_arg_outside_root_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    repo = _init_repo(tmp_path)
+    _breakpoint_app(repo)
+    outside = tmp_path / "outside.py"
+    outside.write_text("x = 1\n", encoding="utf-8")
+    assert main(["check", str(outside), "--root", str(repo)]) == 2
+    err_lines = capsys.readouterr().err.splitlines()
+    assert len(err_lines) == 1
+    assert str(outside) in err_lines[0]
+    assert str(repo.resolve()) in err_lines[0]
+    assert main(["check", "--root", str(repo), "../outside.py"]) == 2
+
+
+def test_path_arg_clean_file_inside_root_is_silent_zero(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _init_repo(tmp_path)
+    assert main(["check", "--root", str(repo), "app.py"]) == 0
+    out = capsys.readouterr().out
+    assert "diff-guard: 0 errors, 0 warnings" in out
+    assert main(["check", str(repo / "app.py"), "--root", str(repo)]) == 0
