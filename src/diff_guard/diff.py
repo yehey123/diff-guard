@@ -81,9 +81,7 @@ def parse_unified_diff(diff_text: str) -> list[Hunk]:
     return hunks
 
 
-def collect_git_diff(
-    root: Path, base_ref: str | None = None, staged: bool = False
-) -> list[Hunk]:
+def collect_git_diff(root: Path, base_ref: str | None = None, staged: bool = False) -> list[Hunk]:
     """Run `git diff --unified=0` against *base_ref* (or HEAD), or staged index."""
     if staged:
         args = ["git", "diff", "--cached", "--unified=0", "--no-color"]

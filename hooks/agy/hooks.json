@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "PYTHONPATH=/Users/yehey/projects/diff-guard/src python3 -m diff_guard hook --target agy",
+            "command": "PYTHONPATH=$HOME/projects/diff-guard/src python3 -m diff_guard hook --target agy",
             "timeout": 15
           }
         ]

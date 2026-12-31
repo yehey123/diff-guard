@@ -56,7 +56,6 @@ def test_slp003_debug_and_stray_print(tmp_path: Path) -> None:
     rc = main(["check", "--root", str(repo), "--format", "json"])
     assert rc == 1
 
-    # Allowed in cli.py
     (repo / "app.py").write_text(
         "def greet(name: str) -> str:\n    return f'hi {name}'\n", encoding="utf-8"
     )
@@ -238,15 +237,12 @@ def test_shg004_git_commit_outside_home(tmp_path: Path, monkeypatch) -> None:
     fake_home.mkdir()
     outside = tmp_path / "outside"
     outside.mkdir()
-    assert [
-        f.rule for f in check_bash_command("git commit -m x", cwd=outside, home=fake_home)
-    ] == ["SHG004"]
+    assert [f.rule for f in check_bash_command("git commit -m x", cwd=outside, home=fake_home)] == [
+        "SHG004"
+    ]
     assert check_bash_command("git commit -m x", cwd=fake_home, home=fake_home) == []
     assert (
-        check_bash_command(
-            "PYENV_VERSION=3.11 git commit -m x", cwd=outside, home=fake_home
-        )
-        == []
+        check_bash_command("PYENV_VERSION=3.11 git commit -m x", cwd=outside, home=fake_home) == []
     )
 
 
@@ -255,9 +251,9 @@ def test_shg006_python_script_importing_src(tmp_path: Path) -> None:
     sub.mkdir()
     (sub / "run.py").write_text("from src.app import run\nrun()\n", encoding="utf-8")
     (sub / "standalone.py").write_text("print('ok')\n", encoding="utf-8")
-    assert [
-        f.rule for f in check_bash_command("python3 scripts/run.py", cwd=tmp_path)
-    ] == ["SHG006"]
+    assert [f.rule for f in check_bash_command("python3 scripts/run.py", cwd=tmp_path)] == [
+        "SHG006"
+    ]
     assert check_bash_command("python3 scripts/standalone.py", cwd=tmp_path) == []
 
 

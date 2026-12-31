@@ -15,16 +15,12 @@ _LOOP_RE = re.compile(r"\b(?:for|while)\b")
 _REDIR_2_TO_1_RE = re.compile(r"(?:>>?\s*\S+[^\n]*2>&1|2>&1[^\n]*>>?\s*\S+)")
 _GIT_COMMIT_RE = re.compile(r"\bgit\b[^\n;|&]*\bcommit\b")
 _GIT_C_RE = re.compile(r"\bgit\b[^\n;|&]*?\s-C\s+([^\s;|&'\"]+)")
-_PY_SCRIPT_RE = re.compile(
-    r"\bpython3?\s+(?:-[a-zA-Z]+\s+)*([^\s;|&'\"]+/[^\s;|&'\"]+\.py)\b"
-)
+_PY_SCRIPT_RE = re.compile(r"\bpython3?\s+(?:-[a-zA-Z]+\s+)*([^\s;|&'\"]+/[^\s;|&'\"]+\.py)\b")
 _QUOTED_RE = re.compile(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"")
 _GIT_COMMIT_NO_VERIFY_RE = re.compile(
     r"\bgit\b[^\n;|&]*\bcommit\b[^\n;|&]*(?:\s--no-verify(?:\s|$)|\s-[a-zA-Z]*n[a-zA-Z]*(?:\s|$))"
 )
-_GIT_PUSH_NO_VERIFY_RE = re.compile(
-    r"\bgit\b[^\n;|&]*\bpush\b[^\n;|&]*\s--no-verify(?:\s|$)"
-)
+_GIT_PUSH_NO_VERIFY_RE = re.compile(r"\bgit\b[^\n;|&]*\bpush\b[^\n;|&]*\s--no-verify(?:\s|$)")
 
 
 def _has_env_var(cmd: str, name: str, value: str | None = None) -> bool:
