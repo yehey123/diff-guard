@@ -34,3 +34,15 @@ warn_unused_configs = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.py-lint]
+size_exceptions = ["src/diff_guard/blast.py", "src/diff_guard/rules.py"]
+layout = "src"
+
+[[tool.py-lint.layers]]
+path_glob = "src/diff_guard/[!_]*.py"
+forbid_imports = ["diff_guard.cli"]
+
+[[tool.py-lint.layers]]
+path_glob = "src/diff_guard/models.py"
+forbid_imports = ["diff_guard.rules"]
