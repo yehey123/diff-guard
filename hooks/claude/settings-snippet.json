@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "PYTHONPATH=/Users/yehey/projects/diff-guard/src python3 -m diff_guard hook --target claude --event file",
+            "command": "PYTHONPATH=$HOME/projects/diff-guard/src python3 -m diff_guard hook --target claude --event file",
             "timeout": 15
           }
         ]
@@ -18,7 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "PYTHONPATH=/Users/yehey/projects/diff-guard/src python3 -m diff_guard hook --target claude --event bash",
+            "command": "PYTHONPATH=$HOME/projects/diff-guard/src python3 -m diff_guard hook --target claude --event bash",
             "timeout": 15
           }
         ]
