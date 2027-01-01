@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -38,6 +39,15 @@ def _format_findings(findings: list[Finding], fmt: str) -> str:
     return "\n".join(lines)
 
 
+def _repo_relative(root: Path, raw: str) -> str | None:
+    candidate = Path(os.path.normpath(root / raw))
+    resolved = candidate.parent.resolve() / candidate.name
+    try:
+        return resolved.relative_to(root).as_posix()
+    except ValueError:
+        return None
+
+
 def _run_check(args: argparse.Namespace) -> int:
     root = args.root.resolve()
     try:
@@ -47,7 +57,13 @@ def _run_check(args: argparse.Namespace) -> int:
         return 2
 
     if args.paths:
-        allowed = {Path(p).as_posix().lstrip("./") for p in args.paths}
+        allowed: set[str] = set()
+        for raw in args.paths:
+            rel = _repo_relative(root, raw)
+            if rel is None:
+                print(f"diff-guard path {raw} is outside root {root}", file=sys.stderr)
+                return 2
+            allowed.add(rel)
         hunks = [h for h in hunks if h.file_path in allowed]
 
     findings = check_hunks(root, hunks)
