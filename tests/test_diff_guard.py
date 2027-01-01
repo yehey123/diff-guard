@@ -307,12 +307,20 @@ def test_check_staged_ignores_unstaged(tmp_path: Path) -> None:
     assert main(["check", "--root", str(repo), "--staged"]) == 1
 
 
-def test_shg007_no_verify_bypass() -> None:
-    assert [f.rule for f in check_bash_command('git commit --no-verify -m "x"')] == ["SHG007"]
-    assert [f.rule for f in check_bash_command('git commit -n -m "x"')] == ["SHG007"]
-    assert [f.rule for f in check_bash_command("git push --no-verify")] == ["SHG007"]
-    assert check_bash_command('git commit -m "avoid --no-verify"') == []
-    assert check_bash_command('git commit -m "new feature"') == []
+def test_shg007_no_verify_bypass(tmp_path: Path) -> None:
+    assert [
+        f.rule
+        for f in check_bash_command('git commit --no-verify -m "x"', cwd=tmp_path, home=tmp_path)
+    ] == ["SHG007"]
+    assert [
+        f.rule for f in check_bash_command('git commit -n -m "x"', cwd=tmp_path, home=tmp_path)
+    ] == ["SHG007"]
+    push = check_bash_command("git push --no-verify", cwd=tmp_path, home=tmp_path)
+    assert [f.rule for f in push] == ["SHG007"]
+    assert (
+        check_bash_command('git commit -m "avoid --no-verify"', cwd=tmp_path, home=tmp_path) == []
+    )
+    assert check_bash_command('git commit -m "new feature"', cwd=tmp_path, home=tmp_path) == []
 
 
 def test_slp003_ignores_string_literals_in_python(tmp_path: Path) -> None:
